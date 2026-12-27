@@ -6,16 +6,50 @@
   <meta http-equiv="X-UA-Compatible" content="IE=edge" />
   <title>The Cube</title>
   <style>
-    body.dragging {
-      cursor: none !important;
-      user-select: none !important;
-      -webkit-user-select: none !important;
-      -moz-user-select: none !important;
-      -ms-user-select: none !important;
+    /* Decorative camera scan band */
+    #camera-scan-band {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 32vh;
+      pointer-events: none;
+      z-index: 9998;
+      background: linear-gradient(to bottom,
+        rgba(190, 215, 220, 0) 0%,
+        rgba(190, 215, 220, 0.001) 5%,
+        rgba(190, 215, 220, 0.003) 10%,
+        rgba(190, 215, 220, 0.006) 15%,
+        rgba(190, 215, 220, 0.010) 20%,
+        rgba(190, 215, 220, 0.015) 25%,
+        rgba(190, 215, 220, 0.020) 30%,
+        rgba(190, 215, 220, 0.026) 35%,
+        rgba(190, 215, 220, 0.032) 40%,
+        rgba(190, 215, 220, 0.036) 45%,
+        rgba(190, 215, 220, 0.042) 50%,
+        rgba(190, 215, 220, 0.036) 55%,
+        rgba(190, 215, 220, 0.032) 60%,
+        rgba(190, 215, 220, 0.026) 65%,
+        rgba(190, 215, 220, 0.020) 70%,
+        rgba(190, 215, 220, 0.015) 75%,
+        rgba(190, 215, 220, 0.010) 80%,
+        rgba(190, 215, 220, 0.006) 85%,
+        rgba(190, 215, 220, 0.003) 90%,
+        rgba(190, 215, 220, 0.001) 95%,
+        rgba(190, 215, 220, 0) 100%);
+      opacity: 0;
+      animation: camera-scan 10s linear infinite;
     }
-    body.dragging * {
-      cursor: none !important;
+    @keyframes camera-scan {
+      0% { transform: translateY(-100%); opacity: 0; }
+      2% { opacity: 1; }
+      98% { opacity: 1; }
+      100% { transform: translateY(100vh); opacity: 0; }
     }
+    @media (prefers-reduced-motion: reduce) {
+      #camera-scan-band { display: none; }
+    }
+    body.dragging, body.dragging * { cursor: none !important; }
     * {
       box-sizing: border-box;
       margin: 0;
@@ -151,8 +185,9 @@
       );
     }
 
-    /* Dot grid — 4x4, centered on the right half of the screen.
-   Purely decorative: pointer-events: none, so it never blocks input. */
+    /* Dot grid - 4x4, centered on the right half of the screen.
+       Interactive: drag from dot to dot to draw a pattern (Samsung-style
+       lock screen). pointer-events: auto so the dots can be interacted with. */
     #dots {
       position: fixed;
       left: 75%;
@@ -160,15 +195,81 @@
       width: 600px;
       height: 600px;
       transform: translate(-50%, -50%);
-      pointer-events: none;
+      pointer-events: auto;
       z-index: 6;
-      background-image: radial-gradient(
-        circle,
-        rgba(255, 255, 255, 0.6) 0 7.5px,
-        rgba(255, 255, 255, 0) 8px
-      );
-      background-size: 150px 150px;
-      background-position: 0 0;
+      cursor: crosshair;
+      touch-action: none;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      overflow: visible;
+    }
+    #dots-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
+    /* "You did it" message — shown when an octagon pattern is drawn */
+    #you-did-it {
+      position: fixed;
+      left: 50%;
+      bottom: 8vh;
+      transform: translateX(-50%);
+      z-index: 30;
+      padding: 0.6rem 1.4rem;
+      background: rgba(57, 224, 125, 0.12);
+      border: 1px solid rgba(57, 224, 125, 0.4);
+      border-radius: 999px;
+      color: #39e07d;
+      font-size: clamp(0.9rem, 2.4vw, 1.1rem);
+      letter-spacing: 0.02em;
+      opacity: 0;
+      pointer-events: none;
+      transition: opacity 0.25s ease, transform 0.25s ease;
+      transform: translateX(-50%) translateY(8px);
+    }
+    #you-did-it.show {
+      opacity: 1;
+      transform: translateX(-50%) translateY(0);
+    }
+
+    /* Terminal — bottom-left of right half */
+    #terminal {
+      position: fixed;
+      left: 50%;
+      bottom: 1.5rem;
+      transform: translateX(1.5rem);
+      z-index: 30;
+      width: 320px;
+      max-width: calc(50vw - 3rem);
+      background: transparent;
+      border: none;
+      border-radius: 4px;
+      padding: 0.5rem 0.75rem;
+      font-family: 'SF Mono', Monaco, 'Cascadia Code', 'Consolas', monospace;
+      font-size: 0.7rem;
+      color: #39e07d;
+      line-height: 1.4;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    #terminal .line {
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    #terminal .caret {
+      display: inline-block;
+      width: 6px;
+      height: 0.85em;
+      background: #39e07d;
+      vertical-align: text-bottom;
+      margin-left: 2px;
+      animation: blink 1s step-end infinite;
+    }
+    @keyframes blink {
+      0%, 50% { opacity: 1; }
+      51%, 100% { opacity: 0; }
     }
 
     /* Top-left title — glitchy VHS style */
@@ -235,12 +336,15 @@
   </style>
 </head>
 <body>
+  <div id="camera-scan-band" aria-hidden="true"></div>
   <div id="right-bg"></div>
   <div id="stars"></div>
   <div id="canvas-container"></div>
   <div id="scanlines"></div>
   <div id="vignette"></div>
-  <div id="dots"></div>
+  <div id="dots"><canvas id="dots-canvas"></canvas></div>
+  <div id="terminal"><div class="line">Awaiting code.<span class="caret"></span></div></div>
+  <div id="you-did-it">you did it</div>
 
   <div id="title">
     <span class="glitch" data-text="THE CUBE">THE CUBE</span>
@@ -515,57 +619,53 @@
       return clientX < window.innerWidth / 2;
     }
 
+    let mouseDrag = false;
     function onPointerDown(event) {
       if (!isInteractionAllowed(event.clientX)) return;
 
+      mouseDrag = event.type === 'mousedown';
       isDragging = true;
       isAutoAligning = false;
       autoAlignTarget = null;
       if (autoAlignTimer) clearTimeout(autoAlignTimer);
 
-      // Hide cursor and prevent text selection during drag
+      // Prevent text selection during drag
       document.body.classList.add('dragging');
       event.preventDefault();
 
       previousMousePosition = { x: event.clientX, y: event.clientY };
-
-      // Lock the pointer in place (mouse only) so it can't wander into the right half
-      if (event.movementX !== undefined) {
+      if (event.type === 'mousedown' && renderer.domElement.requestPointerLock) {
         try {
-          const p = renderer.domElement.requestPointerLock();
-          if (p && p.catch) p.catch(() => {});
-        } catch (e) {}
+          const request = renderer.domElement.requestPointerLock();
+          if (request && request.catch) request.catch(() => {});
+        } catch (error) {}
       }
+
+
     }
 
     function onPointerMove(event) {
       if (!isDragging) return;
-
       const rotationSpeed = 0.005;
-
       if (document.pointerLockElement === renderer.domElement) {
         cube.rotation.y += event.movementX * rotationSpeed;
         cube.rotation.x += event.movementY * rotationSpeed;
-      } else {
-        // Touch (or pointer lock unsupported): fall back to position deltas
-        if (!isInteractionAllowed(event.clientX)) return;
-        const deltaX = event.clientX - previousMousePosition.x;
-        const deltaY = event.clientY - previousMousePosition.y;
-        cube.rotation.y += deltaX * rotationSpeed;
-        cube.rotation.x += deltaY * rotationSpeed;
-        previousMousePosition = { x: event.clientX, y: event.clientY };
+        return;
       }
+      if (!isInteractionAllowed(event.clientX)) return;
+      const deltaX = event.clientX - previousMousePosition.x;
+      const deltaY = event.clientY - previousMousePosition.y;
+      cube.rotation.y += deltaX * rotationSpeed;
+      cube.rotation.x += deltaY * rotationSpeed;
+      previousMousePosition = { x: event.clientX, y: event.clientY };
     }
-
     function onPointerUp() {
       if (!isDragging) return;
       isDragging = false;
       renderer.domElement.style.cursor = 'default';
       document.body.classList.remove('dragging');
-      if (document.pointerLockElement === renderer.domElement) {
-        document.exitPointerLock();
-      }
-      if (autoAlignTimer) clearTimeout(autoAlignTimer);
+      if (document.pointerLockElement === renderer.domElement) document.exitPointerLock();
+if (autoAlignTimer) clearTimeout(autoAlignTimer);
       autoAlignTimer = setTimeout(() => {
         autoAlignTimer = null;
         startAutoAlign();
@@ -666,24 +766,19 @@
       }, false);
 
       document.addEventListener('mouseup', onPointerUp, false);
+      document.addEventListener('pointerlockchange', () => {
+        if (document.pointerLockElement === renderer.domElement) {
+          if (!isDragging) document.exitPointerLock();
+        } else if (isDragging && mouseDrag) {
+          onPointerUp();
+        }
+      });
 
       container.addEventListener('click', onCubeClick, false);
 
       window.addEventListener('resize', onWindowResize, false);
 
-      // If the lock is lost (e.g. Esc), release the drag state
-      document.addEventListener('pointerlockchange', () => {
-        if (isDragging && document.pointerLockElement !== renderer.domElement) {
-          isDragging = false;
-          document.body.classList.remove('dragging');
-          if (autoAlignTimer) clearTimeout(autoAlignTimer);
-          autoAlignTimer = setTimeout(() => {
-            autoAlignTimer = null;
-            startAutoAlign();
-          }, CONFIG.autoAlignDelay);
-        }
-      }, false);
-    }
+}
 
     function onWindowResize() {
       const container = document.getElementById('canvas-container');
@@ -695,10 +790,324 @@
       renderer.setSize(width, height);
     }
 
+    window.findNearestFace = findNearestFace;
+    window.FACE_LABELS = FACE_LABELS;
     init();
     setupEventListeners();
     drawStars();
     animate();
   </script>
+  <script>
+    (() => {
+      'use strict';
+
+      const COLS = 10, ROWS = 10;
+      const KEEP_PATTERN = false;
+
+      // The 8 dots that form an octagon on the 10x10 grid (centered, 8 vertices at 45 deg).
+      // The 8 dots that form an octagon on the 10x10 grid (centered 8 vertices).
+      // Octagon: 4 non-diagonal sides (3 segments / 4 dots each) at the grid edges,
+      // connected by 4 single-segment diagonals. 16 vertices total.
+      const OCTAGON_PATH = [3,4,5,6, 39,49,59,69, 96,95,94,93, 60,50,40,30];
+      const OCTAGON_VERTICES = new Set(OCTAGON_PATH);
+      const OCTAGON_EDGES = new Set();
+      for (let k = 0; k < OCTAGON_PATH.length; k++) {
+        const a = OCTAGON_PATH[k];
+        const b = OCTAGON_PATH[(k + 1) % OCTAGON_PATH.length];
+        OCTAGON_EDGES.add(a + '-' + b);
+        OCTAGON_EDGES.add(b + '-' + a);
+      }
+
+      function isOctagon(path) {
+        // Filter to only octagon vertices (intermediate dots on diagonals are ignored)
+        const filtered = path.filter(i => OCTAGON_VERTICES.has(i));
+        // Check that all 16 octagon vertices are present
+        const seen = new Set(filtered);
+        if (seen.size !== OCTAGON_VERTICES.size) return false;
+        // Check that all 16 octagon edges appear somewhere in the filtered path
+        const edgesFound = new Set();
+        for (let k = 0; k < filtered.length - 1; k++) {
+          const a = filtered[k], b = filtered[k + 1];
+          const key = a + '-' + b;
+          if (OCTAGON_EDGES.has(key)) edgesFound.add(key);
+        }
+        // Need at least one direction of each of the 16 unique edges
+        const uniqueEdges = new Set();
+        for (const e of OCTAGON_EDGES) {
+          const [a, b] = e.split('-');
+          uniqueEdges.add(a < b ? a + '-' + b : b + '-' + a);
+        }
+        const foundUnique = new Set();
+        for (const e of edgesFound) {
+          const [a, b] = e.split('-');
+          foundUnique.add(a < b ? a + '-' + b : b + '-' + a);
+        }
+        return foundUnique.size >= uniqueEdges.size;
+        return true;
+      }
+
+      const youDidItEl = document.getElementById('you-did-it');
+      let youDidItTimer = null;
+      function showYouDidIt() {
+        if (!youDidItEl) return;
+        youDidItEl.classList.add('show');
+        if (youDidItTimer) clearTimeout(youDidItTimer);
+        youDidItTimer = setTimeout(() => {
+          youDidItEl.classList.remove('show');
+        }, 2500);
+      }
+
+      const GREEN = '#39e07d';
+      const GREEN_SOFT = 'rgba(57, 224, 125, 0.35)';
+      const DOT_FILL = '#1a1c1f';
+      const DOT_RING = '#3b3f45';
+      const FLASH_MS = 200;
+
+      const dotsEl = document.getElementById('dots');
+      const canvas = document.getElementById('dots-canvas');
+      const ctx = canvas.getContext('2d');
+
+      let grid = { size: 0, pad: 0, step: 0, dotR: 0, snap: 0 };
+      let dots = [];
+      let path = [];
+      let drawing = false;
+      let pointer = null;
+      let hover = null;
+      let flashIndex = null;
+      let flashUntil = 0;
+
+      function buildGrid() {
+        const box = canvas.getBoundingClientRect();
+        const size = Math.max(1, Math.min(box.width, box.height));
+        const pad = size * 0.1;
+        const step = (size - pad * 2) / (Math.max(COLS, ROWS) - 1);
+        grid = { size, pad, step, dotR: size * 0.018, snap: step * 0.4 };
+        dots = [];
+        let i = 0;
+        for (let r = 0; r < ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            dots.push({ i, x: pad + c * step, y: pad + r * step, r: grid.dotR });
+            i++;
+          }
+        }
+      }
+
+      function resize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const box = canvas.getBoundingClientRect();
+        canvas.width = Math.round(box.width * dpr);
+        canvas.height = Math.round(box.height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        buildGrid();
+        draw();
+      }
+
+      function hitTest(x, y) {
+        let best = -1, bestD = Infinity;
+        for (const d of dots) {
+          const dx = d.x - x, dy = d.y - y;
+          const dist = dx * dx + dy * dy;
+          if (dist < bestD) { bestD = dist; best = d.i; }
+        }
+        if (best === -1) return null;
+        return Math.sqrt(bestD) <= grid.snap ? best : null;
+      }
+
+      function pointerPos(e) {
+        const rect = canvas.getBoundingClientRect();
+        return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      }
+
+      function drawLine(from, to, width, color, blur) {
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineWidth = width;
+        ctx.strokeStyle = color;
+        if (blur) { ctx.shadowColor = color; ctx.shadowBlur = blur; }
+        ctx.beginPath();
+        ctx.moveTo(from.x, from.y);
+        ctx.lineTo(to.x, to.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawDot(d, active) {
+        ctx.beginPath();
+        ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+        if (active) {
+          ctx.save();
+          ctx.shadowColor = 'rgba(57, 224, 125, 0.4)';
+          ctx.shadowBlur = grid.size * 0.05;
+          ctx.fillStyle = GREEN;
+          ctx.fill();
+          ctx.restore();
+          ctx.beginPath();
+          ctx.arc(d.x, d.y, d.r * 0.4, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(11, 12, 13, 0.5)';
+          ctx.fill();
+          return;
+        }
+        ctx.fillStyle = DOT_FILL;
+        ctx.fill();
+        ctx.lineWidth = Math.max(1, grid.size * 0.006);
+        ctx.strokeStyle = d.i === hover ? 'rgba(57, 224, 125, 0.5)' : DOT_RING;
+        ctx.stroke();
+      }
+
+      function draw() {
+        ctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+        const now = performance.now();
+        if (flashIndex !== null && now >= flashUntil) flashIndex = null;
+
+        const active = new Set(path);
+        if (flashIndex !== null) active.add(flashIndex);
+
+        const drawnEdges = new Set();
+        for (let k = 0; k < path.length - 1; k++) {
+          const a = path[k], b = path[k + 1];
+          const key = a < b ? a + '-' + b : b + '-' + a;
+          if (drawnEdges.has(key)) continue;
+          drawnEdges.add(key);
+          drawLine(dots[a], dots[b], grid.size * 0.055, GREEN_SOFT, 0);
+          drawLine(dots[a], dots[b], grid.size * 0.014, GREEN, 0);
+        }
+        if (drawing && pointer && path.length > 0) {
+          const a = dots[path[path.length - 1]];
+          drawLine(a, pointer, grid.size * 0.014, 'rgba(57, 224, 125, 0.45)', 0);
+        }
+        for (const d of dots) drawDot(d, active.has(d.i));
+      }
+
+      function release() {
+        const wasOctagon = isOctagon(path);
+        drawing = false;
+        pointer = null;
+        if (wasOctagon) {
+          const termEl = document.getElementById('terminal');
+          if (termEl) {
+            const line = document.createElement('div');
+            line.className = 'line';
+            line.textContent = 'code entered successfully.';
+            const caret = document.createElement('span');
+            caret.className = 'caret';
+            // remove caret from previous last line
+            const prevCaret = termEl.querySelector('.caret');
+            if (prevCaret) prevCaret.remove();
+            line.appendChild(caret);
+            termEl.appendChild(line);
+          }
+          const faceIdx = (typeof window.findNearestFace === 'function') ? window.findNearestFace() : null;
+          const faceName = (faceIdx !== null && window.FACE_LABELS) ? window.FACE_LABELS[faceIdx] : null;
+          if (faceName === 'BACK') {
+            // Terminal sequence for BACK side
+            const termEl = document.getElementById('terminal');
+            function addLine(text, delay) {
+              return new Promise(resolve => {
+                setTimeout(() => {
+                  if (termEl) {
+                    const prevCaret = termEl.querySelector('.caret');
+                    if (prevCaret) prevCaret.remove();
+                    const line = document.createElement('div');
+                    line.className = 'line';
+                    line.textContent = text;
+                    const caret = document.createElement('span');
+                    caret.className = 'caret';
+                    line.appendChild(caret);
+                    termEl.appendChild(line);
+                  }
+                  resolve();
+                }, delay);
+              });
+            }
+            // After 1 second, add "Implementing..."
+            addLine('Implementing...', 1000).then(() => {
+              // After another 2 seconds, add the script strings with 0.15s delays
+              const scripts = [
+                'Running Script-aSBsb3ZlIHlvdSBiYWJ5IHNvIGZyZWFraW5nIG11Y2ggaSBsb3ZlIHlvdQ==',
+                'Script: eW91IGhhdmUgbm8gaWRlYSBob3cgcHJvdWQgaSBhbSA==',
+                'Script: Zm9yIGZpbmRpbmcgdGhpcyA=',
+                'Script Done: bXdhaG13YWhtd2FoIQ==',
+                'Script complete. Redirecting...'
+              ];
+              let chain = Promise.resolve();
+              scripts.forEach((str, idx) => {
+                chain = chain.then(() => addLine(str, idx === 0 ? 2000 : 150));
+              });
+              chain.then(() => {
+                setTimeout(() => { window.location.href = "success.html"; }, 2500);
+              });
+            });
+          }
+        }
+        if (path.length === 1) {
+          flashIndex = path[0];
+          flashUntil = performance.now() + FLASH_MS;
+          setTimeout(() => {
+            if (flashIndex !== null && performance.now() >= flashUntil) {
+              flashIndex = null;
+              if (!KEEP_PATTERN) path = [];
+              draw();
+            }
+          }, FLASH_MS + 40);
+        } else if (!KEEP_PATTERN) {
+          path = [];
+        }
+        draw();
+      }
+
+      canvas.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+        const p = pointerPos(e);
+        const i = hitTest(p.x, p.y);
+        if (i === null) return;
+        e.preventDefault();
+        if (KEEP_PATTERN) path = [];
+        drawing = true;
+        pointer = p;
+        hover = null;
+        path = [i];
+        if (canvas.setPointerCapture) {
+          try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+        }
+        draw();
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        const p = pointerPos(e);
+        pointer = p;
+        if (drawing) {
+          const i = hitTest(p.x, p.y);
+          if (i !== null) {
+            const last = path[path.length - 1];
+            if (i === last) {
+              // same dot, nothing to do
+            } else if (path.length >= 2 && i === path[path.length - 2]) {
+              // dragging back to the previous dot erases the most recent line
+              path.pop();
+            } else {
+              path.push(i);
+            }
+          }
+        } else {
+          hover = hitTest(p.x, p.y);
+        }
+        draw();
+      });
+
+      function end(e) {
+        if (!drawing) return;
+        if (canvas.releasePointerCapture) {
+          try { canvas.releasePointerCapture(e.pointerId); } catch (err) {}
+        }
+        release();
+      }
+      window.addEventListener('pointerup', end);
+      window.addEventListener('pointercancel', end);
+      window.addEventListener('resize', resize);
+
+      resize();
+    })();
+  
+</script>
 </body>
 </html>

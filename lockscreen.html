@@ -1,0 +1,353 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="theme-color" content="#0b0c0d" />
+  <title>Lock screen</title>
+  <style>
+    :root {
+      --bg: #0b0c0d;
+      --ink: #e9e7e2;
+      --ink-dim: #8b8e93;
+      --green: #39e07d;
+      --green-soft: rgba(57, 224, 125, 0.35);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI",
+        Roboto, "Helvetica Neue", Arial, sans-serif;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    body {
+      background: radial-gradient(120% 75% at 50% -10%, #161a1d 0%, var(--bg) 62%) fixed;
+    }
+
+    .lock {
+      min-height: 100%;
+      min-height: 100dvh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: space-between;
+      gap: clamp(1.5rem, 6vh, 4rem);
+      padding:
+        max(clamp(1.5rem, 5vw, 3.5rem), env(safe-area-inset-top))
+        max(clamp(1.5rem, 6vw, 4rem), env(safe-area-inset-right))
+        max(clamp(1.5rem, 5vw, 3rem), env(safe-area-inset-bottom))
+        max(clamp(1.5rem, 6vw, 4rem), env(safe-area-inset-left));
+    }
+
+    .lock__time {
+      font-size: clamp(3rem, 13vw, 5.5rem);
+      font-weight: 200;
+      letter-spacing: -0.03em;
+      line-height: 1;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .lock__date {
+      margin-top: 0.65rem;
+      text-align: center;
+      font-size: clamp(0.8rem, 2.4vw, 1rem);
+      color: var(--ink-dim);
+      letter-spacing: 0.01em;
+    }
+
+    .lock__pattern {
+      flex: 1 1 auto;
+      display: grid;
+      place-items: center;
+      width: 100%;
+      min-height: 0;
+    }
+
+    .pattern {
+      position: relative;
+      width: min(78vw, 62vh, 420px);
+      aspect-ratio: 1 / 1;
+    }
+
+    .pattern canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      touch-action: none;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+    }
+
+    .lock__hint {
+      margin: 0;
+      text-align: center;
+      font-size: clamp(0.8rem, 2.2vw, 0.95rem);
+      color: var(--ink-dim);
+    }
+  </style>
+</head>
+<body>
+  <main class="lock">
+    <header>
+      <div class="lock__time" id="clock">--:--</div>
+      <div class="lock__date" id="date"></div>
+    </header>
+
+    <div class="lock__pattern">
+      <div class="pattern">
+        <canvas id="patternCanvas" aria-label="Pattern grid. Press and drag from dot to dot to draw a line."></canvas>
+      </div>
+    </div>
+
+    <p class="lock__hint">Drag from dot to dot</p>
+  </main>
+
+  <script>
+    (() => {
+      'use strict';
+
+      const COLS = 4;
+      const ROWS = 4;
+
+      // Whether a finished pattern stays on screen after the pointer is released.
+      // A lock screen normally keeps it, so the default is true.
+      const KEEP_PATTERN = true;
+
+      const GREEN = '#39e07d';
+      const GREEN_SOFT = 'rgba(57, 224, 125, 0.35)';
+      const DOT_FILL = '#1a1c1f';
+      const DOT_RING = '#3b3f45';
+      const FLASH_MS = 200;
+
+      const canvas = document.getElementById('patternCanvas');
+      const ctx = canvas.getContext('2d');
+
+      let grid = { size: 0, pad: 0, step: 0, dotR: 0, snap: 0 };
+      let dots = [];
+      let path = [];          // dot indices in the current gesture
+      let drawing = false;
+      let pointer = null;     // { x, y } in canvas CSS pixels
+      let hover = null;       // dot index under the cursor, when not drawing
+      let flashIndex = null;  // single dot to flash briefly on a plain click
+      let flashUntil = 0;
+
+      function buildGrid() {
+        const box = canvas.getBoundingClientRect();
+        const size = Math.max(1, Math.min(box.width, box.height));
+        const pad = size * 0.14;
+        const step = (size - pad * 2) / (Math.max(COLS, ROWS) - 1);
+
+        grid = { size, pad, step, dotR: size * 0.048, snap: step * 0.45 };
+
+        dots = [];
+        let i = 0;
+        for (let r = 0; r < ROWS; r++) {
+          for (let c = 0; c < COLS; c++) {
+            dots.push({
+              i,
+              x: pad + c * step,
+              y: pad + r * step,
+              r: grid.dotR
+            });
+            i++;
+          }
+        }
+      }
+
+      function resize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const box = canvas.getBoundingClientRect();
+        canvas.width = Math.round(box.width * dpr);
+        canvas.height = Math.round(box.height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        buildGrid();
+        draw();
+      }
+
+      function hitTest(x, y) {
+        let best = -1;
+        let bestD = Infinity;
+        for (const d of dots) {
+          const dx = d.x - x;
+          const dy = d.y - y;
+          const dist = dx * dx + dy * dy;
+          if (dist < bestD) {
+            bestD = dist;
+            best = d.i;
+          }
+        }
+        if (best === -1) return null;
+        return Math.sqrt(bestD) <= grid.snap ? best : null;
+      }
+
+      function drawLine(from, to, width, color, blur) {
+        ctx.save();
+        ctx.lineCap = 'round';
+        ctx.lineWidth = width;
+        ctx.strokeStyle = color;
+        if (blur) {
+          ctx.shadowColor = color;
+          ctx.shadowBlur = blur;
+        }
+        ctx.beginPath();
+        ctx.moveTo(from.x, from.y);
+        ctx.lineTo(to.x, to.y);
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function drawDot(d, active) {
+        ctx.beginPath();
+        ctx.arc(d.x, d.y, d.r, 0, Math.PI * 2);
+
+        if (active) {
+          ctx.save();
+          ctx.shadowColor = 'rgba(57, 224, 125, 0.85)';
+          ctx.shadowBlur = grid.size * 0.09;
+          ctx.fillStyle = GREEN;
+          ctx.fill();
+          ctx.restore();
+
+          ctx.beginPath();
+          ctx.arc(d.x, d.y, d.r * 0.4, 0, Math.PI * 2);
+          ctx.fillStyle = 'rgba(11, 12, 13, 0.5)';
+          ctx.fill();
+          return;
+        }
+
+        ctx.fillStyle = DOT_FILL;
+        ctx.fill();
+        ctx.lineWidth = Math.max(1, grid.size * 0.006);
+        ctx.strokeStyle = d.i === hover ? 'rgba(57, 224, 125, 0.5)' : DOT_RING;
+        ctx.stroke();
+      }
+
+      function draw() {
+        ctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+
+        const now = performance.now();
+        if (flashIndex !== null && now >= flashUntil) {
+          flashIndex = null;
+        }
+
+        const active = new Set(path);
+        if (flashIndex !== null) active.add(flashIndex);
+
+        for (let k = 0; k < path.length - 1; k++) {
+          const a = dots[path[k]];
+          const b = dots[path[k + 1]];
+          drawLine(a, b, grid.size * 0.055, GREEN_SOFT, grid.size * 0.05);
+          drawLine(a, b, grid.size * 0.014, GREEN, 0);
+        }
+
+        if (drawing && pointer && path.length > 0) {
+          const a = dots[path[path.length - 1]];
+          drawLine(a, pointer, grid.size * 0.014, 'rgba(57, 224, 125, 0.45)', 0);
+        }
+
+        for (const d of dots) drawDot(d, active.has(d.i));
+      }
+
+      function pointerPos(e) {
+        const rect = canvas.getBoundingClientRect();
+        return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      }
+
+      function release() {
+        drawing = false;
+        pointer = null;
+
+        if (path.length === 1) {
+          flashIndex = path[0];
+          flashUntil = performance.now() + FLASH_MS;
+          setTimeout(() => {
+            if (flashIndex !== null && performance.now() >= flashUntil) {
+              flashIndex = null;
+              if (!KEEP_PATTERN) path = [];
+              draw();
+            }
+          }, FLASH_MS + 40);
+        } else if (!KEEP_PATTERN) {
+          path = [];
+        }
+
+        draw();
+      }
+
+      canvas.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'mouse' && e.button !== 0) return;
+
+        const p = pointerPos(e);
+        const i = hitTest(p.x, p.y);
+        if (i === null) return;
+
+        e.preventDefault();
+
+        if (KEEP_PATTERN) path = [];
+        drawing = true;
+        pointer = p;
+        hover = null;
+        path = [i];
+
+        if (canvas.setPointerCapture) {
+          try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+        }
+
+        draw();
+      });
+
+      window.addEventListener('pointermove', (e) => {
+        const p = pointerPos(e);
+        pointer = p;
+
+        if (drawing) {
+          const i = hitTest(p.x, p.y);
+          if (i !== null && i !== path[path.length - 1]) path.push(i);
+        } else {
+          hover = hitTest(p.x, p.y);
+        }
+
+        draw();
+      });
+
+      function end(e) {
+        if (!drawing) return;
+        if (canvas.releasePointerCapture) {
+          try { canvas.releasePointerCapture(e.pointerId); } catch (err) {}
+        }
+        release();
+      }
+
+      window.addEventListener('pointerup', end);
+      window.addEventListener('pointercancel', end);
+
+      window.addEventListener('resize', resize);
+
+      function tick() {
+        const now = new Date();
+        document.getElementById('clock').textContent = now.toLocaleTimeString(
+          undefined,
+          { hour: 'numeric', minute: '2-digit' }
+        );
+        document.getElementById('date').textContent = now.toLocaleDateString(
+          undefined,
+          { weekday: 'long', month: 'long', day: 'numeric' }
+        );
+      }
+
+      tick();
+      setInterval(tick, 15000);
+
+      resize();
+    })();
+  </script>
+</body>
+</html>
