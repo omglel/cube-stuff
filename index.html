@@ -6,10 +6,25 @@
   <meta http-equiv="X-UA-Compatible" content="IE=edge" />
   <title>The Cube</title>
   <style>
+    body.dragging {
+      cursor: none !important;
+      user-select: none !important;
+      -webkit-user-select: none !important;
+      -moz-user-select: none !important;
+      -ms-user-select: none !important;
+    }
+    body.dragging * {
+      cursor: none !important;
+    }
     * {
       box-sizing: border-box;
       margin: 0;
       padding: 0;
+    }
+
+    ::selection {
+      background-color: #666666;
+      color: #000000;
     }
 
     html,
@@ -19,19 +34,45 @@
       overflow: hidden;
       background-color: #0a0a0c;
       color: #eaeaea;
-      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Oxygen,
-        Ubuntu, Cantarell, 'Open Sans', 'Helvetica Neue', sans-serif;
-      -webkit-font-smoothing: antialiased;
-      -moz-osx-font-smoothing: grayscale;
+      font-family: system-ui, -apple-system, sans-serif;
     }
 
+    /* Right-side background: dark gray */
+    #right-bg {
+      position: absolute;
+      top: 0;
+      right: 0;
+      width: 50%;
+      height: 100%;
+      background-color: #1a1a1a;
+      z-index: 1;
+    }
+
+    /* Left-side starfield canvas */
+    #stars {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 50%;
+      height: 100%;
+      z-index: 2;
+      opacity: 0.6;
+    }
+
+    #stars canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Canvas container: left half, opaque background */
     #canvas-container {
       position: absolute;
       top: 0;
       left: 0;
-      width: 100%;
+      width: 50%;
       height: 100%;
-      z-index: 0;
+      z-index: 3;
     }
 
     #canvas-container canvas {
@@ -40,28 +81,23 @@
       height: 100%;
     }
 
+    /* Controls panel */
     #controls-panel {
       position: absolute;
-      top: 1.5rem;
-      left: 1.5rem;
-      width: 300px;
+      top: 4rem;
+      left: 50%;
+      transform: translateX(1rem);
+      width: 400px;
+      min-height: 80px;
       background: rgba(15, 15, 20, 0.85);
       backdrop-filter: blur(12px);
       border: 1px solid rgba(255, 255, 255, 0.08);
-      border-radius: 12px;
-      padding: 1.25rem;
-      box-shadow: 0 8px 32px rgba(0, 0, 0, 0.4);
-    }
-
-    #controls-panel h2 {
-      font-size: 1.1rem;
-      font-weight: 600;
-      letter-spacing: 0.06em;
-      text-transform: none;
-      margin-bottom: 1rem;
-      color: #ffffff;
-      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-      padding-bottom: 0.5rem;
+      border-radius: 2px;
+      padding: 0.75rem 1rem;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      z-index: 10;
     }
 
     .control-group {
@@ -80,50 +116,142 @@
       margin-bottom: 0.45rem;
     }
 
-    .status {
-      padding-top: 0.75rem;
-      border-top: 1px solid rgba(255, 255, 255, 0.1);
+    /* CRT scanlines overlay */
+    #scanlines {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 9999;
+      background: repeating-linear-gradient(
+        to bottom,
+        rgba(0, 0, 0, 0.18) 0px,
+        rgba(0, 0, 0, 0.18) 2px,
+        transparent 2px,
+        transparent 5px
+      );
     }
 
-    .status span {
-      font-size: 0.8rem;
-      color: #888890;
-      font-family: 'SF Mono', Monaco, 'Cascadia Code', monospace;
+    /* Vignette — subtle darkening toward the edges, purely decorative.
+       pointer-events: none so it never blocks dragging or clicking the cube. */
+    #vignette {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: 5;
+      background: radial-gradient(
+        ellipse at center,
+        rgba(0, 0, 0, 0) 0%,
+        rgba(0, 0, 0, 0) 70%,
+        rgba(0, 0, 0, 0.1) 86%,
+        rgba(0, 0, 0, 0.24) 94%,
+        rgba(0, 0, 0, 0.32) 100%
+      );
     }
 
-    @media (max-width: 480px) {
-      #controls-panel {
-        top: 1rem;
-        left: 1rem;
-        right: 1rem;
-        width: auto;
-        padding: 1rem;
+    /* Dot grid — 4x4, centered on the right half of the screen.
+   Purely decorative: pointer-events: none, so it never blocks input. */
+    #dots {
+      position: fixed;
+      left: 75%;
+      top: 50%;
+      width: 600px;
+      height: 600px;
+      transform: translate(-50%, -50%);
+      pointer-events: none;
+      z-index: 6;
+      background-image: radial-gradient(
+        circle,
+        rgba(255, 255, 255, 0.6) 0 7.5px,
+        rgba(255, 255, 255, 0) 8px
+      );
+      background-size: 150px 150px;
+      background-position: 0 0;
+    }
+
+    /* Top-left title — glitchy VHS style */
+    #title {
+      position: absolute;
+      top: 1rem;
+      left: 1rem;
+      z-index: 20;
+    }
+
+    .glitch {
+      font-size: clamp(2rem, 8vw, 4rem);
+      font-weight: 900;
+      letter-spacing: -0.02em;
+      line-height: 1;
+      color: #162c5e;
+      text-transform: uppercase;
+      font-family: system-ui, -apple-system, sans-serif;
+      position: relative;
+      margin: 0;
+      margin-top: 1.5rem;
+      transform: scaleY(4);
+    }
+
+    .glitch::before,
+    .glitch::after {
+      content: attr(data-text);
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: #0a0a0c;
+    }
+
+    .glitch::before {
+      color: #050e16;
+      z-index: -1;
+      clip-path: polygon(0 0, 100% 0, 100% 45%, 0 45%);
+      transform: translate(-1px, 3px) scaleY(2.5);
+    }
+
+    .glitch::after {
+      color: #02070b;
+      z-index: -2;
+      clip-path: polygon(0 55%, 100% 55%, 100% 100%, 0 100%);
+      transform: translate(1px, 3px) scaleY(2.5);
+    }
+
+    @media (max-width: 768px) {
+      #canvas-container,
+      #right-bg,
+      #stars {
+        width: 100%;
       }
 
-      #controls-panel h2 {
-        font-size: 1rem;
+      #controls-panel {
+        width: auto;
+        max-width: calc(100vw - 2rem);
+        left: 1rem;
+        right: 1rem;
       }
     }
   </style>
 </head>
 <body>
+  <div id="right-bg"></div>
+  <div id="stars"></div>
   <div id="canvas-container"></div>
+  <div id="scanlines"></div>
+  <div id="vignette"></div>
+  <div id="dots"></div>
 
-  <!-- Control panel overlay -->
-  <div id="controls-panel">
-    <h2>The Cube.</h2>
+  <div id="title">
+    <span class="glitch" data-text="THE CUBE">THE CUBE</span>
+  </div>
 
+    <div id="controls-panel">
     <div class="control-group">
-      <label>Current Face:</label>
-      <span id="current-face-display" style="color:#ffffff; font-weight:600;">--</span>
-    </div>
-
-    <div class="status">
-      <span id="instructions">Click and drag to rotate. Stop for 1 second to snap to nearest face. Click a front-facing face (pointer cursor) to open its link.</span>
+      <span id="side-display" style="color:#ffffff; font-weight:600; font-size: 3.5rem; margin-top: -4rem;">--</span>
     </div>
   </div>
 
-  <!-- Three.js from CDN (ES module) -->
   <script type="importmap">
     {
       "imports": {
@@ -136,59 +264,49 @@
   <script type="module">
     import * as THREE from 'three';
 
-    // -------------------------------------------------------------------------
-    // CONFIGURATION — EDIT THESE URLS FOR EACH CUBE FACE
-    // -------------------------------------------------------------------------
     const FACE_URLS = [
-      'https://example.com/right',   // index 0 — RIGHT face (+X)
-      'https://example.com/left',    // index 1 — LEFT face (-X)
-      'https://example.com/top',     // index 2 — TOP face (+Y)
-      'https://example.com/bottom',  // index 3 — BOTTOM face (-Y)
-      'https://example.com/front',   // index 4 — FRONT face (+Z)
-      'https://example.com/back',    // index 5 — BACK face (-Z)
+      'https://example.com/right',
+      'https://example.com/left',
+      'https://example.com/top',
+      'https://example.com/bottom',
+      'https://example.com/front',
+      'https://example.com/back',
     ];
 
     const FACE_LABELS = ['RIGHT', 'LEFT', 'TOP', 'BOTTOM', 'FRONT', 'BACK'];
 
     const FACE_NORMALS = [
-      new THREE.Vector3(1, 0, 0),   // RIGHT (+X)
-      new THREE.Vector3(-1, 0, 0),  // LEFT (-X)
-      new THREE.Vector3(0, 1, 0),   // TOP (+Y)
-      new THREE.Vector3(0, -1, 0),  // BOTTOM (-Y)
-      new THREE.Vector3(0, 0, 1),   // FRONT (+Z)
-      new THREE.Vector3(0, 0, -1),  // BACK (-Z)
+      new THREE.Vector3(1, 0, 0),
+      new THREE.Vector3(-1, 0, 0),
+      new THREE.Vector3(0, 1, 0),
+      new THREE.Vector3(0, -1, 0),
+      new THREE.Vector3(0, 0, 1),
+      new THREE.Vector3(0, 0, -1),
     ];
 
-    // Direction from cube center toward camera (+Z)
     const CAMERA_DIR = new THREE.Vector3(0, 0, 1);
 
-    // Target Euler angles to snap each face to front-facing (toward camera at +Z)
     const FACE_TARGET_ROTATIONS = [
-      { x: 0, y: -Math.PI / 2 },   // RIGHT (+X) → rotate -90° around Y
-      { x: 0, y: Math.PI / 2 },    // LEFT (-X) → rotate +90° around Y
-      { x: Math.PI / 2, y: 0 },    // TOP (+Y) → rotate +90° around X
-      { x: -Math.PI / 2, y: 0 },   // BOTTOM (-Y) → rotate -90° around X
-      { x: 0, y: 0 },              // FRONT (+Z) → already front
-      { x: 0, y: Math.PI },        // BACK (-Z) → rotate 180° around Y
+      { x: 0, y: -Math.PI / 2 },
+      { x: 0, y: Math.PI / 2 },
+      { x: Math.PI / 2, y: 0 },
+      { x: -Math.PI / 2, y: 0 },
+      { x: 0, y: 0 },
+      { x: 0, y: Math.PI },
     ];
 
     const CONFIG = {
       cubeSize: 1.5,
       cameraPosition: new THREE.Vector3(0, 0, 6),
-      clearColor: 0x0a0a0c,
       autoAlignDelay: 1000,
       autoAlignDuration: 0.8,
       frontFacingThreshold: 0.85,
     };
 
-    // -------------------------------------------------------------------------
-    // State — Euler angles for drag, quaternion slerp for auto-align
-    // -------------------------------------------------------------------------
     let scene, camera, renderer, cube, clock, container;
     let isDragging = false;
     let previousMousePosition = { x: 0, y: 0 };
 
-    // Auto-align state
     let autoAlignTimer = null;
     let isAutoAligning = false;
     let autoAlignProgress = 0;
@@ -197,10 +315,6 @@
 
     const raycaster = new THREE.Raycaster();
     const mouse = new THREE.Vector2();
-
-    // -------------------------------------------------------------------------
-    // Helpers
-    // -------------------------------------------------------------------------
 
     function createTextTexture(text) {
       const canvas = document.createElement('canvas');
@@ -211,7 +325,7 @@
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, 512, 512);
 
-      ctx.fillStyle = '#888888';
+      ctx.fillStyle = '#3a6aaa';
       ctx.font = 'bold 100px Arial, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -239,7 +353,7 @@
           bestDot = dot;
           bestIndex = index;
         }
-      );
+      });
 
       return bestIndex;
     }
@@ -296,26 +410,65 @@
         display.textContent = FACE_LABELS[nearest];
         display.style.color = '#ffffff';
       }
+
+      const sideDisplay = document.getElementById('side-display');
+      if (sideDisplay) {
+        sideDisplay.textContent = FACE_LABELS[nearest] + ' SIDE';
+        sideDisplay.style.color = '#ffffff';
+      }
     }
 
-    // Normalize an angle to [-PI, PI] range
     function normalizeAngle(angle) {
       while (angle > Math.PI) angle -= 2 * Math.PI;
       while (angle < -Math.PI) angle += 2 * Math.PI;
       return angle;
     }
 
-    // -------------------------------------------------------------------------
-    // Init
-    // -------------------------------------------------------------------------
+    // Draw stars on a real canvas element (not a div)
+    function drawStars() {
+      const starsDiv = document.getElementById('stars');
+      if (!starsDiv) return;
+
+      // Create canvas inside the stars div
+      let canvas = starsDiv.querySelector('canvas');
+      if (!canvas) {
+        canvas = document.createElement('canvas');
+        starsDiv.appendChild(canvas);
+      }
+
+      const ctx = canvas.getContext('2d');
+      const dpr = window.devicePixelRatio || 1;
+      const w = starsDiv.clientWidth;
+      const h = starsDiv.clientHeight;
+
+      canvas.width = w * dpr;
+      canvas.height = h * dpr;
+      canvas.style.width = w + 'px';
+      canvas.style.height = h + 'px';
+      ctx.scale(dpr, dpr);
+
+      ctx.clearRect(0, 0, w, h);
+
+      ctx.fillStyle = '#ffffff';
+      for (let i = 0; i < 150; i++) {
+        const x = Math.random() * w;
+        const y = Math.random() * h;
+        const size = Math.random() * 1.5 + 0.5;
+        const alpha = Math.random() * 0.6 + 0.2;
+
+        ctx.globalAlpha = alpha;
+        ctx.beginPath();
+        ctx.arc(x, y, size, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+
     function init() {
       container = document.getElementById('canvas-container');
 
-      // Scene
       scene = new THREE.Scene();
-      scene.background = new THREE.Color(CONFIG.clearColor);
 
-      // Camera
       camera = new THREE.PerspectiveCamera(
         75,
         container.clientWidth / container.clientHeight || window.innerWidth / window.innerHeight,
@@ -324,15 +477,13 @@
       );
       camera.position.copy(CONFIG.cameraPosition);
 
-      // Renderer
-      renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance' });
-      renderer.setSize(container.clientWidth || window.innerWidth, container.clientHeight || window.innerHeight);
+      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+      renderer.setSize(container.clientWidth || window.innerWidth / 2, container.clientHeight || window.innerHeight);
       renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
       container.appendChild(renderer.domElement);
 
       clock = new THREE.Clock();
 
-      // Lighting
       const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
       scene.add(ambientLight);
 
@@ -340,54 +491,80 @@
       pointLight.position.set(5, 5, 5);
       scene.add(pointLight);
 
-      // Cube geometry
       const geometry = new THREE.BoxGeometry(CONFIG.cubeSize, CONFIG.cubeSize, CONFIG.cubeSize);
 
       const materials = FACE_LABELS.map((label) => {
         const texture = createTextTexture(label);
-        return new THREE.MeshBasicMaterial({
-          map: texture,
-        });
+        return new THREE.MeshBasicMaterial({ map: texture });
       });
 
       cube = new THREE.Mesh(geometry, materials);
       cube.position.set(0, 0, 0);
       scene.add(cube);
 
-      console.log('Three.js scene initialized.');
+      const edges = new THREE.EdgesGeometry(geometry);
+      const outline = new THREE.LineSegments(
+        edges,
+        new THREE.LineBasicMaterial({ color: 0x000000 })
+      );
+      outline.renderOrder = 1;
+      cube.add(outline);
     }
 
-    // -------------------------------------------------------------------------
-    // Interaction
-    // -------------------------------------------------------------------------
+    function isInteractionAllowed(clientX) {
+      return clientX < window.innerWidth / 2;
+    }
+
     function onPointerDown(event) {
+      if (!isInteractionAllowed(event.clientX)) return;
+
       isDragging = true;
       isAutoAligning = false;
       autoAlignTarget = null;
-      if (autoAlignTimer) {
-        clearTimeout(autoAlignTimer);
-        autoAlignTimer = null;
-      }
+      if (autoAlignTimer) clearTimeout(autoAlignTimer);
+
+      // Hide cursor and prevent text selection during drag
+      document.body.classList.add('dragging');
+      event.preventDefault();
+
       previousMousePosition = { x: event.clientX, y: event.clientY };
-      renderer.domElement.style.cursor = 'grabbing';
+
+      // Lock the pointer in place (mouse only) so it can't wander into the right half
+      if (event.movementX !== undefined) {
+        try {
+          const p = renderer.domElement.requestPointerLock();
+          if (p && p.catch) p.catch(() => {});
+        } catch (e) {}
+      }
     }
 
     function onPointerMove(event) {
       if (!isDragging) return;
 
-      const deltaX = event.clientX - previousMousePosition.x;
-      const deltaY = event.clientY - previousMousePosition.y;
       const rotationSpeed = 0.005;
 
-      cube.rotation.y -= deltaX * rotationSpeed;
-      cube.rotation.x -= deltaY * rotationSpeed;
-
-      previousMousePosition = { x: event.clientX, y: event.clientY };
+      if (document.pointerLockElement === renderer.domElement) {
+        cube.rotation.y += event.movementX * rotationSpeed;
+        cube.rotation.x += event.movementY * rotationSpeed;
+      } else {
+        // Touch (or pointer lock unsupported): fall back to position deltas
+        if (!isInteractionAllowed(event.clientX)) return;
+        const deltaX = event.clientX - previousMousePosition.x;
+        const deltaY = event.clientY - previousMousePosition.y;
+        cube.rotation.y += deltaX * rotationSpeed;
+        cube.rotation.x += deltaY * rotationSpeed;
+        previousMousePosition = { x: event.clientX, y: event.clientY };
+      }
     }
 
     function onPointerUp() {
+      if (!isDragging) return;
       isDragging = false;
       renderer.domElement.style.cursor = 'default';
+      document.body.classList.remove('dragging');
+      if (document.pointerLockElement === renderer.domElement) {
+        document.exitPointerLock();
+      }
       if (autoAlignTimer) clearTimeout(autoAlignTimer);
       autoAlignTimer = setTimeout(() => {
         autoAlignTimer = null;
@@ -416,30 +593,24 @@
       }
 
       autoAlignTarget = { x: adjTargetX, y: adjTargetY };
+      autoAlignStart = { x: startX, y: startY };
       autoAlignProgress = 0;
       isAutoAligning = true;
-      console.log(`Auto-aligning to ${FACE_LABELS[nearest]} face`);
     }
 
     function onCubeClick(event) {
-      if (isDragging || isAutoAligning) return;
+      if (isDragging || isAutoAligning || !isInteractionAllowed(event.clientX)) return;
 
       const hoveredFace = getHoveredFaceIndex(event.clientX, event.clientY);
 
       if (hoveredFace !== null && isFaceFrontFacing(hoveredFace)) {
         const url = FACE_URLS[hoveredFace];
         if (url && !url.includes('example.com')) {
-          console.log(`Opening ${FACE_LABELS[hoveredFace]} face link: ${url}`);
           window.open(url, '_blank');
-        } else {
-          console.warn(`No URL set for ${FACE_LABELS[hoveredFace]} face — edit FACE_URLS in index.html`);
         }
       }
     }
 
-    // -------------------------------------------------------------------------
-    // Animation loop
-    // -------------------------------------------------------------------------
     function animate() {
       requestAnimationFrame(animate);
 
@@ -451,7 +622,6 @@
           autoAlignProgress = 1;
           isAutoAligning = false;
           autoAlignTarget = null;
-
           cube.rotation.x = autoAlignTarget.x;
           cube.rotation.y = autoAlignTarget.y;
           updateCurrentFaceDisplay();
@@ -462,12 +632,10 @@
         cube.rotation.y = autoAlignStart.y + (autoAlignTarget.y - autoAlignStart.y) * t;
       }
 
+      updateCurrentFaceDisplay();
       renderer.render(scene, camera);
     }
 
-    // -------------------------------------------------------------------------
-    // Event handlers
-    // -------------------------------------------------------------------------
     function setupEventListeners() {
       container.addEventListener('mousedown', onPointerDown, false);
       container.addEventListener('mousemove', onPointerMove, false);
@@ -477,6 +645,7 @@
       container.addEventListener('touchstart', (e) => {
         e.preventDefault();
         const touch = e.touches[0];
+        if (!isInteractionAllowed(touch.clientX)) return;
         onPointerDown({ clientX: touch.clientX, clientY: touch.clientY });
       }, { passive: false });
 
@@ -488,12 +657,37 @@
 
       container.addEventListener('touchend', onPointerUp, false);
 
+      container.addEventListener('mousemove', (event) => {
+        if (!isDragging && isInteractionAllowed(event.clientX)) {
+          updateCursor(event.clientX, event.clientY);
+        } else if (!isDragging) {
+          renderer.domElement.style.cursor = 'default';
+        }
+      }, false);
+
+      document.addEventListener('mouseup', onPointerUp, false);
+
+      container.addEventListener('click', onCubeClick, false);
+
       window.addEventListener('resize', onWindowResize, false);
+
+      // If the lock is lost (e.g. Esc), release the drag state
+      document.addEventListener('pointerlockchange', () => {
+        if (isDragging && document.pointerLockElement !== renderer.domElement) {
+          isDragging = false;
+          document.body.classList.remove('dragging');
+          if (autoAlignTimer) clearTimeout(autoAlignTimer);
+          autoAlignTimer = setTimeout(() => {
+            autoAlignTimer = null;
+            startAutoAlign();
+          }, CONFIG.autoAlignDelay);
+        }
+      }, false);
     }
 
     function onWindowResize() {
       const container = document.getElementById('canvas-container');
-      const width = container.clientWidth || window.innerWidth;
+      const width = container.clientWidth || window.innerWidth / 2;
       const height = container.clientHeight || window.innerHeight;
 
       camera.aspect = width / height;
@@ -501,10 +695,9 @@
       renderer.setSize(width, height);
     }
 
-    // -------------------------------------------------------------------------
-    // Start
-    // -------------------------------------------------------------------------
     init();
+    setupEventListeners();
+    drawStars();
     animate();
   </script>
 </body>

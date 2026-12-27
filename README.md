@@ -1,4 +1,4 @@
-# The Cube
+# Three.js Interactive Cube
 
 An interactive 3D cube built with [Three.js](https://threejs.org/). Drag to rotate — no auto-spin. Each face is labeled (TOP, BOTTOM, FRONT, BACK, LEFT, RIGHT) and can redirect to a different URL when front-facing and clicked.
 
@@ -10,6 +10,7 @@ An interactive 3D cube built with [Three.js](https://threejs.org/). Drag to rota
 - **Text labels** — each face shows its name (TOP, BOTTOM, FRONT, BACK, LEFT, RIGHT)
 - **Clickable cursor** — pointer cursor appears over front-facing faces that have a real URL configured
 - **Per-face redirects** — each face opens a different URL when clicked while front-facing
+- **Color picker** — tint the cube faces in real time
 - **Responsive design** — canvas fills the viewport; control panel adapts to mobile
 - **WebGL error handling** — context loss/restoration listeners
 - **Modern tooling** — ES modules, importmap, no build step required
@@ -19,6 +20,10 @@ An interactive 3D cube built with [Three.js](https://threejs.org/). Drag to rota
 ```
 threejs-spinning-cube/
 ├── index.html          # Main HTML entry point (Three.js app)
+├── css/
+│   └── style.css       # Application styles
+├── js/                 # Reserved for additional JS modules
+├── assets/             # Reserved for images, textures, models
 ├── README.md           # This file
 └── SETUP.md            # Local testing and deployment instructions
 ```
