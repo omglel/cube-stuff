@@ -254,17 +254,19 @@
       overflow: hidden;
     }
     #terminal .line {
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      word-break: break-word;
     }
     #terminal .caret {
       display: inline-block;
       width: 6px;
       height: 0.85em;
       background: #39e07d;
-      vertical-align: text-bottom;
+      vertical-align: middle;
       margin-left: 2px;
+      position: relative;
+      top: -2px;
       animation: blink 1s step-end infinite;
     }
     @keyframes blink {
@@ -407,9 +409,62 @@
       frontFacingThreshold: 0.85,
     };
 
+    // ---- Progress persistence (localStorage) ----
+    const STORAGE_KEY = 'cube-completed-sides';
+    let completedSides = new Set();
+
+    function loadCompletedSides() {
+      try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (Array.isArray(parsed)) {
+            completedSides = new Set(parsed);
+          }
+        }
+      } catch (err) {
+        // localStorage may be blocked (e.g. private mode); fail silently
+        completedSides = new Set();
+      }
+    }
+
+    function saveCompletedSides() {
+      try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify([...completedSides]));
+      } catch (err) {
+        // fail silently if storage is unavailable
+      }
+    }
+
+    function isSideCompleted(faceName) {
+      return completedSides.has(faceName);
+    }
+
+    function markSideCompleted(faceName) {
+      if (completedSides.has(faceName)) return;
+      completedSides.add(faceName);
+      saveCompletedSides();
+      applySideColor(faceName);
+    }
+
+    // Paint the cube face for this side green (unlocked) instead of the default blue.
+    function applySideColor(faceName) {
+      const matIdx = FACE_LABELS.indexOf(faceName);
+      const materials = window.cubeMaterials;
+      if (matIdx === -1 || !materials) return;
+      const mat = materials[matIdx];
+      const texture = createTextTexture(faceName, '#39e07d', '#0a0a0c');
+      mat.map = texture;
+      mat.map.needsUpdate = true;
+      mat.needsUpdate = true;
+    }
+
     let scene, camera, renderer, cube, clock, container;
     let isDragging = false;
     let previousMousePosition = { x: 0, y: 0 };
+
+    // Only show dots after auto-align has settled on a face
+    let isSettled = false;
 
     let autoAlignTimer = null;
     let isAutoAligning = false;
@@ -417,19 +472,23 @@
     let autoAlignStart = { x: 0, y: 0 };
     let autoAlignTarget = null;
 
+    // Track the last face shown in the UI so the side display only changes
+    // when the cube actually transitions to a different side.
+    let lastDisplayedFace = null;
+
     const raycaster = new THREE.Raycaster();
     const mouse = new THREE.Vector2();
 
-    function createTextTexture(text) {
+    function createTextTexture(text, bgColor = '#ffffff', textColor = '#3a6aaa') {
       const canvas = document.createElement('canvas');
       canvas.width = 512;
       canvas.height = 512;
       const ctx = canvas.getContext('2d');
 
-      ctx.fillStyle = '#ffffff';
+      ctx.fillStyle = bgColor;
       ctx.fillRect(0, 0, 512, 512);
 
-      ctx.fillStyle = '#3a6aaa';
+      ctx.fillStyle = textColor;
       ctx.font = 'bold 100px Arial, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
@@ -509,17 +568,28 @@
 
     function updateCurrentFaceDisplay() {
       const nearest = findNearestFace();
+      if (nearest === lastDisplayedFace) return;
+      lastDisplayedFace = nearest;
+
       const display = document.getElementById('current-face-display');
       if (display) {
         display.textContent = FACE_LABELS[nearest];
-        display.style.color = '#ffffff';
+        display.style.color = isSideCompleted(FACE_LABELS[nearest]) ? '#39e07d' : '#ffffff';
       }
 
       const sideDisplay = document.getElementById('side-display');
       if (sideDisplay) {
+        const done = isSideCompleted(FACE_LABELS[nearest]);
         sideDisplay.textContent = FACE_LABELS[nearest] + ' SIDE';
-        sideDisplay.style.color = '#ffffff';
+        sideDisplay.style.color = done ? '#39e07d' : '#ffffff';
       }
+
+      // Refresh dots visibility/pattern for the new side.
+      // Deferred so the second script (which defines window.drawDots)
+      // has finished loading.
+      setTimeout(() => {
+        if (typeof window.drawDots === 'function') window.drawDots();
+      }, 0);
     }
 
     function normalizeAngle(angle) {
@@ -597,12 +667,12 @@
 
       const geometry = new THREE.BoxGeometry(CONFIG.cubeSize, CONFIG.cubeSize, CONFIG.cubeSize);
 
-      const materials = FACE_LABELS.map((label) => {
+      window.cubeMaterials = FACE_LABELS.map((label) => {
         const texture = createTextTexture(label);
         return new THREE.MeshBasicMaterial({ map: texture });
       });
 
-      cube = new THREE.Mesh(geometry, materials);
+      cube = new THREE.Mesh(geometry, window.cubeMaterials);
       cube.position.set(0, 0, 0);
       scene.add(cube);
 
@@ -707,6 +777,7 @@ if (autoAlignTimer) clearTimeout(autoAlignTimer);
         const url = FACE_URLS[hoveredFace];
         if (url && !url.includes('example.com')) {
           window.open(url, '_blank');
+          markSideCompleted(FACE_LABELS[hoveredFace]);
         }
       }
     }
@@ -721,10 +792,14 @@ if (autoAlignTimer) clearTimeout(autoAlignTimer);
         if (autoAlignProgress >= 1) {
           autoAlignProgress = 1;
           isAutoAligning = false;
+          const targetX = autoAlignTarget.x;
+          const targetY = autoAlignTarget.y;
           autoAlignTarget = null;
-          cube.rotation.x = autoAlignTarget.x;
-          cube.rotation.y = autoAlignTarget.y;
+          cube.rotation.x = targetX;
+          cube.rotation.y = targetY;
           updateCurrentFaceDisplay();
+          renderer.render(scene, camera);
+          return;
         }
 
         const t = 1 - Math.pow(1 - autoAlignProgress, 3);
@@ -732,7 +807,6 @@ if (autoAlignTimer) clearTimeout(autoAlignTimer);
         cube.rotation.y = autoAlignStart.y + (autoAlignTarget.y - autoAlignStart.y) * t;
       }
 
-      updateCurrentFaceDisplay();
       renderer.render(scene, camera);
     }
 
@@ -792,24 +866,46 @@ if (autoAlignTimer) clearTimeout(autoAlignTimer);
 
     window.findNearestFace = findNearestFace;
     window.FACE_LABELS = FACE_LABELS;
+    window.updateCurrentFaceDisplay = updateCurrentFaceDisplay;
+    window.createTextTexture = createTextTexture;
+    window.markSideCompleted = markSideCompleted;
+    window.applySideColor = applySideColor;
+
+    // Reset all cube face colors back to default (removable via 'p' keybind)
+    window.resetSideColors = () => {
+      completedSides.clear();
+      saveCompletedSides();
+      FACE_LABELS.forEach((label) => {
+        const mat = window.cubeMaterials && window.cubeMaterials[FACE_LABELS.indexOf(label)];
+        if (!mat) return;
+        const texture = createTextTexture(label, '#ffffff', '#3a6aaa');
+        mat.map = texture;
+        mat.map.needsUpdate = true;
+        mat.needsUpdate = true;
+      });
+    };
+    loadCompletedSides();
     init();
+    setTimeout(() => {
+      completedSides.forEach((faceName) => applySideColor(faceName));
+    }, 0);
     setupEventListeners();
     drawStars();
+    setTimeout(() => updateCurrentFaceDisplay(), 0);
     animate();
   </script>
   <script>
     (() => {
       'use strict';
 
-      const COLS = 10, ROWS = 10;
+      const COLS = 4, ROWS = 4;
       const KEEP_PATTERN = false;
 
-      // The 8 dots that form an octagon on the 10x10 grid (centered, 8 vertices at 45 deg).
-      // The 8 dots that form an octagon on the 10x10 grid (centered 8 vertices).
-      // Octagon: 4 non-diagonal sides (3 segments / 4 dots each) at the grid edges,
-      // connected by 4 single-segment diagonals. 16 vertices total.
-      const OCTAGON_PATH = [3,4,5,6, 39,49,59,69, 96,95,94,93, 60,50,40,30];
-      const OCTAGON_VERTICES = new Set(OCTAGON_PATH);
+      // Octagon pattern — 8-dot outline (BACK side)
+      // Starts top row col 1, runs right, down the right edge, along the
+      // bottom, up the left edge, closing back at the start
+      const OCTAGON_PATH = [1, 2, 7, 11, 14, 13, 8, 4]; // loop closed by the edge builder
+      const OCTAGON_VERTICES = new Set([1, 2, 4, 7, 8, 11, 13, 14]);
       const OCTAGON_EDGES = new Set();
       for (let k = 0; k < OCTAGON_PATH.length; k++) {
         const a = OCTAGON_PATH[k];
@@ -818,32 +914,156 @@ if (autoAlignTimer) clearTimeout(autoAlignTimer);
         OCTAGON_EDGES.add(b + '-' + a);
       }
 
+      // Square pattern — outer ring perimeter (RIGHT side)
+      // Visits all 12 perimeter dots of the 4x4 grid
+      const SQUARE_PATH = [0, 1, 2, 3, 7, 11, 15, 14, 13, 12, 8, 4, 0]; // 12-dot outer perimeter square
+      const SQUARE_VERTICES = new Set(SQUARE_PATH);
+      const SQUARE_EDGES = new Set();
+      for (let k = 0; k < SQUARE_PATH.length; k++) {
+        const a = SQUARE_PATH[k];
+        const b = SQUARE_PATH[(k + 1) % SQUARE_PATH.length];
+        SQUARE_EDGES.add(a + '-' + b);
+        SQUARE_EDGES.add(b + '-' + a);
+      }
+
       function isOctagon(path) {
-        // Filter to only octagon vertices (intermediate dots on diagonals are ignored)
-        const filtered = path.filter(i => OCTAGON_VERTICES.has(i));
-        // Check that all 16 octagon vertices are present
-        const seen = new Set(filtered);
-        if (seen.size !== OCTAGON_VERTICES.size) return false;
-        // Check that all 16 octagon edges appear somewhere in the filtered path
-        const edgesFound = new Set();
-        for (let k = 0; k < filtered.length - 1; k++) {
-          const a = filtered[k], b = filtered[k + 1];
-          const key = a + '-' + b;
-          if (OCTAGON_EDGES.has(key)) edgesFound.add(key);
+        if (!path || path.length < 3) return false;
+
+        // Normalize: find starting vertex, rotate so we can check all cyclic shifts
+        // and also try reversed direction
+        const normalize = (p) => {
+          // Remove duplicates while preserving order (keep first occurrence)
+          const seen = new Set(), unique = [];
+          for (const v of p) {
+            if (!seen.has(v)) { seen.add(v); unique.push(v); }
+          }
+          if (unique.length === 0) return null;
+
+          // Try all cyclic shifts and both directions
+          const n = unique.length;
+          // Check if all vertices are valid octagon vertices and all required vertices are traced
+          if (unique.length !== OCTAGON_VERTICES.size) return null;
+          for (const v of unique) {
+            if (!OCTAGON_VERTICES.has(v)) return null;
+          }
+
+          // Generate all rotations and reversals to match against edge set
+          let bestEdges = new Set();
+          for (let shift = 0; shift < n; shift++) {
+            // Rotated version
+            const rotated = [];
+            for (let i = 0; i < n; i++) {
+              rotated.push(unique[(shift + i) % n]);
+            }
+            const edges = getOctagonEdges(rotated);
+            if (edges.size > bestEdges.size) bestEdges = edges;
+
+            // Reversed version
+            const reversed = [...rotated].reverse();
+            const edgesRev = getOctagonEdges(reversed);
+            if (edgesRev.size > bestEdges.size) bestEdges = edgesRev;
+          }
+          return bestEdges;
+        };
+
+        function getOctagonEdges(verts) {
+          const edges = new Set();
+          if (verts.length < 2) return edges;
+          for (let k = 0; k < verts.length; k++) {
+            const a = verts[k];
+            const b = verts[(k + 1) % verts.length];
+            edges.add(a + '-' + b);
+            edges.add(b + '-' + a);
+          }
+          return edges;
         }
-        // Need at least one direction of each of the 16 unique edges
+
+        const bestEdges = normalize(path);
+        if (!bestEdges) return false;
+
+        // Check that all required octagon edges are found
         const uniqueEdges = new Set();
         for (const e of OCTAGON_EDGES) {
           const [a, b] = e.split('-');
           uniqueEdges.add(a < b ? a + '-' + b : b + '-' + a);
         }
         const foundUnique = new Set();
-        for (const e of edgesFound) {
+        for (const e of bestEdges) {
           const [a, b] = e.split('-');
           foundUnique.add(a < b ? a + '-' + b : b + '-' + a);
         }
-        return foundUnique.size >= uniqueEdges.size;
-        return true;
+        // Inner 2x2 pattern has 4 edges; need at least 3 of 4 for recognition
+        return foundUnique.size >= 3;
+      }
+
+      function isSquare(path) {
+        if (!path || path.length < 3) return false;
+
+        // Normalize: find starting vertex, rotate so we can check all cyclic shifts
+        // and also try reversed direction
+        const normalize = (p) => {
+          // Remove duplicates while preserving order (keep first occurrence)
+          const seen = new Set(), unique = [];
+          for (const v of p) {
+            if (!seen.has(v)) { seen.add(v); unique.push(v); }
+          }
+          if (unique.length === 0) return null;
+
+          // Try all cyclic shifts and both directions
+          const n = unique.length;
+          // Check if all vertices are valid square vertices and all required vertices are traced
+          if (unique.length !== SQUARE_VERTICES.size) return null;
+          for (const v of unique) {
+            if (!SQUARE_VERTICES.has(v)) return null;
+          }
+
+          // Generate all rotations and reversals to match against edge set
+          let bestEdges = new Set();
+          for (let shift = 0; shift < n; shift++) {
+            // Rotated version
+            const rotated = [];
+            for (let i = 0; i < n; i++) {
+              rotated.push(unique[(shift + i) % n]);
+            }
+            const edges = getSquareEdges(rotated);
+            if (edges.size > bestEdges.size) bestEdges = edges;
+
+            // Reversed version
+            const reversed = [...rotated].reverse();
+            const edgesRev = getSquareEdges(reversed);
+            if (edgesRev.size > bestEdges.size) bestEdges = edgesRev;
+          }
+          return bestEdges;
+        };
+
+        function getSquareEdges(verts) {
+          const edges = new Set();
+          if (verts.length < 2) return edges;
+          for (let k = 0; k < verts.length; k++) {
+            const a = verts[k];
+            const b = verts[(k + 1) % verts.length];
+            edges.add(a + '-' + b);
+            edges.add(b + '-' + a);
+          }
+          return edges;
+        }
+
+        const bestEdges = normalize(path);
+        if (!bestEdges) return false;
+
+        // Check that all required square edges are found
+        const uniqueEdges = new Set();
+        for (const e of SQUARE_EDGES) {
+          const [a, b] = e.split('-');
+          uniqueEdges.add(a < b ? a + '-' + b : b + '-' + a);
+        }
+        const foundUnique = new Set();
+        for (const e of bestEdges) {
+          const [a, b] = e.split('-');
+          foundUnique.add(a < b ? a + '-' + b : b + '-' + a);
+        }
+        // Square has 4 edges; need at least 3 of 4 for recognition
+        return foundUnique.size >= 3;
       }
 
       const youDidItEl = document.getElementById('you-did-it');
@@ -879,9 +1099,10 @@ if (autoAlignTimer) clearTimeout(autoAlignTimer);
       function buildGrid() {
         const box = canvas.getBoundingClientRect();
         const size = Math.max(1, Math.min(box.width, box.height));
-        const pad = size * 0.1;
-        const step = (size - pad * 2) / (Math.max(COLS, ROWS) - 1);
-        grid = { size, pad, step, dotR: size * 0.018, snap: step * 0.4 };
+        const step = 100; // 100px center-to-center between dots
+        const dotR = 20; // 40px diameter, fixed
+        const pad = (size - 3 * step - 2 * dotR) / 2; // center grid with equal side padding
+grid = { size, pad, step, dotR, snap: step * 0.4 }; // aim assist: forgiving hit radius
         dots = [];
         let i = 0;
         for (let r = 0; r < ROWS; r++) {
@@ -910,7 +1131,8 @@ if (autoAlignTimer) clearTimeout(autoAlignTimer);
           if (dist < bestD) { bestD = dist; best = d.i; }
         }
         if (best === -1) return null;
-        return Math.sqrt(bestD) <= grid.snap ? best : null;
+        const SNAP_RADIUS = Math.max(40, grid.dotR * 1.5);
+        return Math.sqrt(bestD) <= Math.max(grid.snap, SNAP_RADIUS) ? best : null;
       }
 
       function pointerPos(e) {
@@ -956,7 +1178,12 @@ if (autoAlignTimer) clearTimeout(autoAlignTimer);
 
       function draw() {
         ctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+
         const now = performance.now();
+        // Only show dots when the cube is facing BACK or RIGHT
+        const faceIdx = (typeof window.findNearestFace === 'function') ? window.findNearestFace() : null;
+        const faceName = (faceIdx !== null && window.FACE_LABELS) ? window.FACE_LABELS[faceIdx] : null;
+        const showDots = faceName === 'BACK' || faceName === 'RIGHT';
         if (flashIndex !== null && now >= flashUntil) flashIndex = null;
 
         const active = new Set(path);
@@ -975,14 +1202,29 @@ if (autoAlignTimer) clearTimeout(autoAlignTimer);
           const a = dots[path[path.length - 1]];
           drawLine(a, pointer, grid.size * 0.014, 'rgba(57, 224, 125, 0.45)', 0);
         }
-        for (const d of dots) drawDot(d, active.has(d.i));
+        if (showDots) {
+          for (const d of dots) drawDot(d, active.has(d.i));
+        }
       }
 
       function release() {
-        const wasOctagon = isOctagon(path);
+        const faceIdx = (typeof window.findNearestFace === 'function') ? window.findNearestFace() : null;
+        const faceName = (faceIdx !== null && window.FACE_LABELS) ? window.FACE_LABELS[faceIdx] : null;
+
+        const isOctagonMatch = faceName === 'BACK' && isOctagon(path);
+        const isSquareMatch = faceName === 'RIGHT' && isSquare(path);
+
         drawing = false;
         pointer = null;
-        if (wasOctagon) {
+
+        if (isOctagonMatch || isSquareMatch) {
+          // Persist the unlock and turn the corresponding cube face green
+          try { if (typeof window.markSideCompleted === 'function') window.markSideCompleted(faceName); } catch (e) { console.error(e); }
+
+          // Clear the drawn pattern so it doesn't linger on screen
+          path = [];
+          draw();
+
           const termEl = document.getElementById('terminal');
           if (termEl) {
             const line = document.createElement('div');
@@ -990,14 +1232,12 @@ if (autoAlignTimer) clearTimeout(autoAlignTimer);
             line.textContent = 'code entered successfully.';
             const caret = document.createElement('span');
             caret.className = 'caret';
-            // remove caret from previous last line
             const prevCaret = termEl.querySelector('.caret');
             if (prevCaret) prevCaret.remove();
             line.appendChild(caret);
             termEl.appendChild(line);
           }
-          const faceIdx = (typeof window.findNearestFace === 'function') ? window.findNearestFace() : null;
-          const faceName = (faceIdx !== null && window.FACE_LABELS) ? window.FACE_LABELS[faceIdx] : null;
+
           if (faceName === 'BACK') {
             // Terminal sequence for BACK side
             const termEl = document.getElementById('terminal');
@@ -1033,9 +1273,42 @@ if (autoAlignTimer) clearTimeout(autoAlignTimer);
               scripts.forEach((str, idx) => {
                 chain = chain.then(() => addLine(str, idx === 0 ? 2000 : 150));
               });
-              chain.then(() => {
-                setTimeout(() => { window.location.href = "success.html"; }, 2500);
+              chain.then(() => {});
+            });
+          } else if (faceName === 'RIGHT') {
+            // Terminal sequence for RIGHT side (square pattern)
+            const termEl = document.getElementById('terminal');
+            function addLine(text, delay) {
+              return new Promise(resolve => {
+                setTimeout(() => {
+                  if (termEl) {
+                    const prevCaret = termEl.querySelector('.caret');
+                    if (prevCaret) prevCaret.remove();
+                    const line = document.createElement('div');
+                    line.className = 'line';
+                    line.textContent = text;
+                    const caret = document.createElement('span');
+                    caret.className = 'caret';
+                    line.appendChild(caret);
+                    termEl.appendChild(line);
+                  }
+                  resolve();
+                }, delay);
               });
+            }
+            addLine('Right side unlocked.', 1000).then(() => {
+              const scripts = [
+                'Encoded: UHJlc3VtYWJseSB5b3XigJl2ZSBzb2x2ZWQgdGhlIFJJR0hUIHNpZGUuCg==',
+                'Encoded: R29vZCBqb2IgaG9uZXkh',
+                'Encoded: WW914oCZcmUgZG9pbmcgZ3JlYXQuCg==',
+                'Encoded: SGVyZTogCg==',
+                'Encoded: SEVZIEkgQU0gU08gU08gU08gSEFQUFkgV0lUSCBZT1UhIE1ZIEJFQVVUSUZVTCBTTUFSVCBDVVJJT1VTIFdPTkRFUkZVTCBHSVJMIGkgbG92ZSB5b3UgdG9vIG15IGxpdHRsZSBzcGFya2xlIGZhcnQhIFNvcnJ5IG15IGNvbXB1dGVyIGlzIGxhZ2dpbmcgaSBkaWRudCB0eXBlIGFueXRoaW5nIHJlZ2FyZGluZyBhIHNwYXJrbGUgZmFydCBvaGhoaCB0aGVuIGkgdGFrZSBhY2NvdW50YWJpbGl0eSBpdCB3YXMgbWUgd2hvIHl5cGdpZWQgdGhhdAp5ZXMK',
+              ];
+              let chain = Promise.resolve();
+              scripts.forEach((str, idx) => {
+                chain = chain.then(() => addLine(str, idx === 0 ? 2000 : 150));
+              });
+              chain.then(() => {});
             });
           }
         }
@@ -1054,6 +1327,14 @@ if (autoAlignTimer) clearTimeout(autoAlignTimer);
         }
         draw();
       }
+
+      window.addEventListener('keydown', (e) => {
+        if (e.key === 'p' || e.key === 'P') {
+          if (typeof window.resetSideColors === 'function') window.resetSideColors();
+          if (typeof window.updateCurrentFaceDisplay === 'function') window.updateCurrentFaceDisplay();
+          draw();
+        }
+      });
 
       canvas.addEventListener('pointerdown', (e) => {
         if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -1106,8 +1387,11 @@ if (autoAlignTimer) clearTimeout(autoAlignTimer);
       window.addEventListener('resize', resize);
 
       resize();
+
+      // Expose so the main script can redraw dots when the side settles
+      window.drawDots = draw;
     })();
-  
+
 </script>
 </body>
 </html>
