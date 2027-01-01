@@ -209,6 +209,28 @@
       display: block;
     }
 
+    /* Puzzle overlays the dot grid spot (right half); only visible on FRONT side */
+    #puzzle {
+      position: fixed;
+      left: 75%;
+      top: 50%;
+      width: 600px;
+      height: 600px;
+      transform: translate(-50%, -50%);
+      pointer-events: auto;
+      z-index: 7;
+      cursor: crosshair;
+      touch-action: none;
+      -webkit-tap-highlight-color: transparent;
+      user-select: none;
+      overflow: visible;
+    }
+    #puzzle-canvas {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+
     /* "You did it" message — shown when an octagon pattern is drawn */
     #you-did-it {
       position: fixed;
@@ -345,6 +367,7 @@
   <div id="scanlines"></div>
   <div id="vignette"></div>
   <div id="dots"><canvas id="dots-canvas"></canvas></div>
+  <div id="puzzle"><canvas id="puzzle-canvas"></canvas></div>
   <div id="terminal"><div class="line">Awaiting code.<span class="caret"></span></div></div>
   <div id="you-did-it">you did it</div>
 
@@ -1393,5 +1416,277 @@ grid = { size, pad, step, dotR, snap: step * 0.4 }; // aim assist: forgiving hit
     })();
 
 </script>
+  <script>
+    (() => {
+      'use strict';
+      const canvas = document.getElementById('puzzle-canvas');
+      const ctx = canvas.getContext('2d');
+      const puzzleEl = document.getElementById('puzzle');
+
+      let size = 600;
+      let pieces = [];
+      let dragging = null;
+      let offsetX = 0, offsetY = 0;
+      let solved = false;
+      const N = 11;
+
+      function faceName() {
+        const fi = (typeof window.findNearestFace === 'function') ? window.findNearestFace() : null;
+        return (fi !== null && window.FACE_LABELS) ? window.FACE_LABELS[fi] : null;
+      }
+
+      const COLORS = ['#0b3d91','#155eae','#1e3a8a','#0f172a','#1e293b','#2d3a5a','#3b4a6b','#4a5a7b','#5a6a8c','#6b7a9d'];
+
+      function initPuzzle() {
+        const R = size * 0.46;
+        const cx = size / 2;
+        const cy = size * 0.52;
+        // large triangle vertices
+        const A = { x: cx, y: cy - R };
+        const B = { x: cx - R * Math.sin(Math.PI/3), y: cy + R/2 };
+        const C = { x: cx + R * Math.sin(Math.PI/3), y: cy + R/2 };
+
+        const bary = (u, v) => ({
+          x: A.x + u * (B.x - A.x) + v * (C.x - A.x),
+          y: A.y + u * (B.y - A.y) + v * (C.y - A.y)
+        });
+
+        const n = 4;
+        const tris = [];
+        for (let i = 0; i < n; i++) {
+          for (let j = 0; j < n - i; j++) {
+            const p0 = bary(i/n, j/n);
+            const p1 = bary((i+1)/n, j/n);
+            const p2 = bary(i/n, (j+1)/n);
+            tris.push([p0, p1, p2]);
+            if (i + j < n - 1) {
+              const q0 = bary((i+1)/n, j/n);
+              const q1 = bary(i/n, (j+1)/n);
+              const q2 = bary((i+1)/n, (j+1)/n);
+              tris.push([q0, q1, q2]);
+            }
+          }
+        }
+
+        const groups = [
+          [0,1], [2,3], [4,5], [6], [7,8], [9,10], [11], [12], [13], [14], [15]
+        ];
+
+        function polyFromTris(ts) {
+          const pts = [];
+          ts.forEach(t => t.forEach(p => pts.push(p)));
+          const uniq = [];
+          pts.forEach(p => {
+            if (!uniq.some(q => Math.hypot(q.x-p.x, q.y-p.y) < 1e-6)) uniq.push(p);
+          });
+          const cx2 = uniq.reduce((s,p)=>s+p.x,0)/uniq.length;
+          const cy2 = uniq.reduce((s,p)=>s+p.y,0)/uniq.length;
+          uniq.sort((a,b) => Math.atan2(a.y-cy2, a.x-cx2) - Math.atan2(b.y-cy2, b.x-cx2));
+          const home = { x: cx2, y: cy2 };
+          const local = uniq.map(p => ({ x: p.x - home.x, y: p.y - home.y }));
+          return { home, local };
+        }
+
+        pieces = groups.map((g, idx) => ({
+          id: idx,
+          ...polyFromTris(g.map(i => tris[i])),
+          x: 0, y: 0
+        }));
+
+        // scatter pieces in a tray along the top
+        const tray = Array.from({ length: N }, (_, i) => i);
+        for (let i = tray.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [tray[i], tray[j]] = [tray[j], tray[i]];
+        }
+        const pad = 18;
+        tray.forEach((pid, idx) => {
+          const p = pieces[pid];
+          p.x = pad + (idx % 5) * 60 + 30;
+          p.y = pad + Math.floor(idx / 5) * 60 + 30;
+        });
+        solved = false;
+      }
+
+      function resize() {
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        const box = canvas.getBoundingClientRect();
+        canvas.width = Math.round(box.width * dpr);
+        canvas.height = Math.round(box.height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        size = box.width;
+        if (pieces.length === 0) initPuzzle();
+        draw();
+      }
+
+      function pointInPoly(x, y, verts) {
+        let inside = false;
+        for (let i = 0, j = verts.length - 1; i < verts.length; j = i++) {
+          const xi = verts[i].x, yi = verts[i].y;
+          const xj = verts[j].x, yj = verts[j].y;
+          if (((yi > y) !== (yj > y)) && (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) inside = !inside;
+        }
+        return inside;
+      }
+
+      function hitPiece(x, y) {
+        for (let i = pieces.length - 1; i >= 0; i--) {
+          const p = pieces[i];
+          const verts = p.local.map(v => ({ x: p.x + v.x, y: p.y + v.y }));
+          if (pointInPoly(x, y, verts)) return p;
+        }
+        return null;
+      }
+
+      function drawGhost(p) {
+        // faint outline of where this piece belongs
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        const first = p.local[0];
+        ctx.moveTo(p.home.x + first.x, p.home.y + first.y);
+        for (let i = 1; i < p.local.length; i++) {
+          const v = p.local[i];
+          ctx.lineTo(p.home.x + v.x, p.home.y + v.y);
+        }
+        ctx.closePath();
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+      }
+
+      function drawPiece(p, draggingFlag) {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        if (draggingFlag) { ctx.shadowColor = 'rgba(0,0,0,0.5)'; ctx.shadowBlur = 14; }
+        ctx.fillStyle = COLORS[p.id % COLORS.length];
+        ctx.beginPath();
+        const first = p.local[0];
+        ctx.moveTo(first.x, first.y);
+        for (let i = 1; i < p.local.length; i++) {
+          const v = p.local[i];
+          ctx.lineTo(v.x, v.y);
+        }
+        ctx.closePath();
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255,255,255,0.7)';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      function draw() {
+        ctx.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight);
+        const show = faceName() === 'LEFT';
+        if (puzzleEl) puzzleEl.style.pointerEvents = show ? 'auto' : 'none';
+        if (!show) return;
+
+        // draw one ghost: just the outer triangle outline
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255,255,255,0.25)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 4]);
+        ctx.beginPath();
+        // recompute outer triangle vertices from canvas size
+        const R = size * 0.46;
+        const cx = size / 2;
+        const cy = size * 0.52;
+        const A = { x: cx, y: cy - R };
+        const B = { x: cx - R * Math.sin(Math.PI/3), y: cy + R/2 };
+        const C = { x: cx + R * Math.sin(Math.PI/3), y: cy + R/2 };
+        ctx.moveTo(A.x, A.y);
+        ctx.lineTo(B.x, B.y);
+        ctx.lineTo(C.x, C.y);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        pieces.forEach(p => { if (p !== dragging) drawPiece(p, false); });
+        if (dragging) drawPiece(dragging, true);
+      }
+
+      function checkSolved() {
+        return pieces.every(p => Math.hypot(p.x - p.home.x, p.y - p.home.y) < 20);
+      }
+
+      function onPointerDown(e) {
+        if (faceName() !== 'LEFT') return;
+        const rect = canvas.getBoundingClientRect();
+        const x = e.clientX - rect.left;
+        const y = e.clientY - rect.top;
+        const p = hitPiece(x, y);
+        if (!p) return;
+        e.preventDefault();
+        dragging = p;
+        offsetX = p.x - x;
+        offsetY = p.y - y;
+        if (canvas.setPointerCapture) try { canvas.setPointerCapture(e.pointerId); } catch(err){}
+        draw();
+      }
+
+      function onPointerMove(e) {
+        if (!dragging) return;
+        const rect = canvas.getBoundingClientRect();
+        dragging.x = e.clientX - rect.left + offsetX;
+        dragging.y = e.clientY - rect.top + offsetY;
+        draw();
+      }
+
+      function onPointerUp(e) {
+        if (!dragging) return;
+        const p = dragging;
+        const d = Math.hypot(p.x - p.home.x, p.y - p.home.y);
+        if (d < 40) {
+          p.x = p.home.x;
+          p.y = p.home.y;
+        }
+        dragging = null;
+        if (canvas.releasePointerCapture) try { canvas.releasePointerCapture(e.pointerId); } catch(err){}
+        draw();
+        if (checkSolved() && !solved) {
+          solved = true;
+          if (typeof window.markSideCompleted === 'function') window.markSideCompleted('LEFT');
+          const termEl = document.getElementById('terminal');
+          if (termEl) {
+            const line = document.createElement('div');
+            line.className = 'line';
+            line.textContent = 'puzzle solved.';
+            const caret = document.createElement('span');
+            caret.className = 'caret';
+            const prevCaret = termEl.querySelector('.caret');
+            if (prevCaret) prevCaret.remove();
+            line.appendChild(caret);
+            termEl.appendChild(line);
+          }
+        }
+      }
+
+      canvas.addEventListener('pointerdown', onPointerDown);
+      canvas.addEventListener('pointermove', onPointerMove);
+      canvas.addEventListener('pointerup', onPointerUp);
+      canvas.addEventListener('pointercancel', onPointerUp);
+      window.addEventListener('resize', resize);
+
+      initPuzzle();
+    resize();
+    draw();
+
+    setTimeout(() => { initPuzzle(); resize(); draw(); }, 0);
+      window.addEventListener('load', () => { resize(); draw(); });
+
+      // keep canvas repainting so pieces appear once LEFT is front-facing
+      (function loop() { draw(); requestAnimationFrame(loop); })();
+
+      const origReset = window.resetSideColors;
+      window.resetSideColors = () => {
+        if (typeof origReset === 'function') origReset();
+        initPuzzle();
+        draw();
+      };
+    })();
+  </script>
 </body>
 </html>
